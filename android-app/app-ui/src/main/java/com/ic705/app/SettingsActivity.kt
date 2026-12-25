@@ -192,6 +192,7 @@ class SettingsActivity : AppCompatActivity() {
         binding.userInput.setText(wifi.user)
         binding.passwordInput.setText(wifi.password)
         binding.civAddressInput.setText(wifi.civAddressHex)
+        binding.checkAllowExternal.isChecked = wifi.allowExternal
         suppressStatusBarToggle = true
         binding.checkShowMainStatusBar.isChecked = store.loadShowMainStatusBar()
         binding.checkStickyFreqBar.isChecked = store.loadStickyFreqBar()
@@ -894,7 +895,8 @@ class SettingsActivity : AppCompatActivity() {
             port = port,
             user = binding.userInput.text?.toString()?.trim().orEmpty(),
             password = binding.passwordInput.text?.toString().orEmpty(),
-            civAddressHex = civHex
+            civAddressHex = civHex,
+            allowExternal = binding.checkAllowExternal.isChecked
         )
     }
 
@@ -927,7 +929,7 @@ class SettingsActivity : AppCompatActivity() {
                 toast("已保存草稿（${result.message}）")
             }
             is WifiSettingsValidationResult.Valid -> {
-                val prefs = result.prefs
+                val prefs = result.prefs.copy(allowExternal = binding.checkAllowExternal.isChecked)
                 store.saveWifiPrefs(prefs)
                 binding.hostInput.setText(prefs.host)
                 binding.userInput.setText(prefs.user)
@@ -961,6 +963,7 @@ class SettingsActivity : AppCompatActivity() {
             return
         }
         val prefs = (result as WifiSettingsValidationResult.Valid).prefs
+            .copy(allowExternal = binding.checkAllowExternal.isChecked)
         binding.hostInput.setText(prefs.host)
         binding.userInput.setText(prefs.user)
         binding.civAddressInput.setText(prefs.civAddressHex)

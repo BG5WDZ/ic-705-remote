@@ -59,7 +59,9 @@ sealed interface TransportConfig {
         val controlPort: Int = 50001,
         val user: String,
         val password: String,
-        val appName: String = "IC705-Android"
+        val appName: String = "IC705-Android",
+        /** 允许 4G/5G、公网 IP/域名与 VPN 路径；关闭后仅保留 Wi-Fi/VPN（不走蜂窝）。 */
+        val allowExternal: Boolean = true
     ) : TransportConfig
 
     data class Bluetooth(

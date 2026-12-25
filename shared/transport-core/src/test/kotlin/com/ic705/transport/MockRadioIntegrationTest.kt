@@ -28,7 +28,7 @@ import org.junit.Test
  *
  * 默认跳过（没有 mock 在跑时不能假装通过）。跑法：
  *   python tools/mock_ic705/ic705_mock.py --port 50800 --civ-port 50801 --audio-port 50802
- *   gradle :core-transport:test -Dmock.port=50800
+ *   gradle -p macos-app :transport-core:test -Dmock.port=50800
  */
 class MockRadioIntegrationTest {
 

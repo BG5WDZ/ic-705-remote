@@ -224,7 +224,8 @@ data class WifiConnectionPrefs(
     val port: Int = 50001,
     val user: String = "",
     val password: String = "",
-    val civAddressHex: String = "A4"
+    val civAddressHex: String = "A4",
+    val allowExternal: Boolean = true
 ) {
     fun parsedCivAddressOrNull(): Int? {
         val cleaned = civAddressHex.trim()
@@ -395,7 +396,8 @@ class AppSettingsStore(private val storage: KeyValueStorage) {
         user = storage.getString(KEY_USER, "") ?: "",
         password = storage.getString(KEY_PASSWORD, "") ?: "",
         civAddressHex = storage.getString(KEY_CIV_ADDR, "%02X".format(CivFrame.ADDRESS_IC705))
-            ?: "%02X".format(CivFrame.ADDRESS_IC705)
+            ?: "%02X".format(CivFrame.ADDRESS_IC705),
+        allowExternal = storage.getBoolean(KEY_ALLOW_EXTERNAL, true)
     )
 
     fun saveWifiPrefs(prefs: WifiConnectionPrefs) {
@@ -404,6 +406,7 @@ class AppSettingsStore(private val storage: KeyValueStorage) {
         storage.putString(KEY_USER, prefs.user.trim())
         storage.putString(KEY_PASSWORD, prefs.password)
         storage.putString(KEY_CIV_ADDR, prefs.civAddressHex.trim().uppercase())
+        storage.putBoolean(KEY_ALLOW_EXTERNAL, prefs.allowExternal)
     }
 
     fun loadLastConnection(): LastConnectionPrefs {
@@ -882,6 +885,7 @@ class AppSettingsStore(private val storage: KeyValueStorage) {
         private const val KEY_USER = "user"
         private const val KEY_PASSWORD = "password"
         private const val KEY_CIV_ADDR = "civ_addr_hex"
+        private const val KEY_ALLOW_EXTERNAL = "allow_external_connection"
         private const val KEY_LAST_KIND = "last_transport_kind"
         private const val KEY_LAST_BT_ADDR = "last_bt_addr"
         private const val KEY_LAST_BT_NAME = "last_bt_name"

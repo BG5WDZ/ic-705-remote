@@ -82,6 +82,7 @@ class AppSettingsStoreTest {
         assertEquals("", emptyDefaults.host)
         assertEquals("", emptyDefaults.user)
         assertEquals("", emptyDefaults.password)
+        assertTrue(emptyDefaults.allowExternal)
         assertEquals("", WifiConnectionPreset.LAN_DEFAULT.host)
         assertEquals("192.168.59.1", WifiConnectionPreset.IC705_AP.host)
 
@@ -91,7 +92,8 @@ class AppSettingsStoreTest {
                 port = 50001,
                 user = "ic705",
                 password = "secret",
-                civAddressHex = "b4"
+                civAddressHex = "b4",
+                allowExternal = false
             )
         )
         store1.saveLastConnection(
@@ -113,6 +115,7 @@ class AppSettingsStoreTest {
         val wifi = store2.loadWifiPrefs()
         assertEquals("192.168.59.1", wifi.host)
         assertEquals("B4", wifi.civAddressHex)
+        assertFalse(wifi.allowExternal)
         assertEquals(0xB4, wifi.parsedCivAddressOrNull())
         assertNull(wifi.copy(civAddressHex = "ZZ").parsedCivAddressOrNull())
 

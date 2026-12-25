@@ -1,24 +1,18 @@
 plugins {
     id("com.android.library")
-    kotlin("android")
 }
 
 android {
     namespace = "com.ic705.transport"
-    compileSdk = 34
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 25
-        consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     testOptions {
@@ -39,9 +33,8 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    api(project(":core-protocol"))
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    api(project(":transport-core"))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
 }

@@ -74,6 +74,7 @@ class MediaProjectionBridgeService : Service() {
             releaseActiveProjectionOnly()
             val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val projection = mgr.getMediaProjection(resultCode, data)
+                ?: throw IllegalStateException("系统未返回 MediaProjection")
             val cb = object : MediaProjection.Callback() {
                 override fun onStop() {
                     releaseActiveProjectionOnly()

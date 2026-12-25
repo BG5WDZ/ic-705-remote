@@ -1,0 +1,80 @@
+name: Build release artifacts
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK platform
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+      - name: Build APKs
+        working-directory: android-app
+        run: |
+          chmod +x gradlew
+          ./gradlew :app-ui:assembleGenericDebug :app-ui:assembleBodycamDebug --stacktrace
+      - name: Collect Android artifacts
+        run: |
+          mkdir -p dist
+          cp android-app/app-ui/build/outputs/apk/generic/debug/IC705_remote-generic-debug.apk \
+            dist/IC705_remote-generic-v0.5.0.apk
+          cp android-app/app-ui/build/outputs/apk/bodycam/debug/IC705_remote-bodycam-debug.apk \
+            dist/IC705_remote-bodycam-v0.5.0.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: dist/*.apk
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Test and package macOS app
+        working-directory: macos-app
+        run: |
+          chmod +x gradlew
+          ./gradlew :transport-core:test :desktop:packageDmg --stacktrace
+      - name: Collect macOS artifact
+        run: |
+          mkdir -p dist
+          cp "macos-app/desktop/build/compose/binaries/main/dmg/IC705 Remote-1.0.0.dmg" \
+            "dist/IC705-Remote-macOS-arm64-v1.0.0.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: dist/*.dmg
+
+  release:
+    needs: [android, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: "*"
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -lh dist
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "IC705 remote $GITHUB_REF_NAME" \
+            --notes-file RELEASE_NOTES-v0.5.0.md

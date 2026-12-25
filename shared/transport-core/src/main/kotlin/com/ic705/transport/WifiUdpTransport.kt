@@ -50,9 +50,8 @@ import kotlin.random.Random
  * 端口协商→CI-V/音频端口就绪）、PING 保活、断线退避重连、CI-V 封装收发，以及音频
  * 端口的协商。真正的音频流属于阶段 4，这里只把端口握到“可以开流”为止。
  *
- * 网卡绑定：每个 DatagramSocket 创建后立刻交给 [binder]（Android 侧用
- * ConnectivityManager 找 Wi-Fi Network 并 bindSocket）。绑定失败直接抛错，
- * **绝不**允许悄悄走蜂窝网络。
+ * 网卡绑定：每个 DatagramSocket 创建后立刻交给 [binder]。Android 侧可按目标地址
+ * 选择局域网 Wi-Fi、蜂窝外网、VPN 或系统默认路由；桌面侧使用系统路由。
  */
 class WifiUdpTransport(
     private val binder: SocketBinder,
@@ -340,7 +339,7 @@ class WifiUdpTransport(
         civTrackedSeq = 1
         audioTxSeq = 1
         civOpened = false
-        rigAddress = InetAddress.getByName(cfg.host)
+        rigAddress = binder.resolve(cfg.host)
         synchronized(historyLock) {
             controlTxHistory.clear()
             civTxHistory.clear()
@@ -702,7 +701,7 @@ class WifiUdpTransport(
         if (socket == null || socket.isClosed || port <= 0) return
         try {
             // 优先复用握手期缓存的 InetAddress，避免掉线瞬间 DNS 解析阻塞心跳看门狗或 teardown
-            val addr = rigAddress ?: InetAddress.getByName(host)
+            val addr = rigAddress ?: binder.resolve(host)
             socket.send(DatagramPacket(bytes, bytes.size, addr, port))
         } catch (t: Throwable) {
             log(TransportLog.Level.WARN, "发送失败（$host:$port）：${t::class.simpleName}: ${t.message ?: ""}")
@@ -756,7 +755,7 @@ class WifiUdpTransport(
         if (rigCivPort <= 0 || civRemoteId == 0L) return false
         val addr = rigAddress ?: try {
             withContext(Dispatchers.IO) {
-                InetAddress.getByName(cfg.host).also { rigAddress = it }
+                binder.resolve(cfg.host).also { rigAddress = it }
             }
         } catch (t: Throwable) {
             log(TransportLog.Level.WARN, "CI-V 地址解析失败：${t::class.simpleName}: ${t.message ?: ""}")

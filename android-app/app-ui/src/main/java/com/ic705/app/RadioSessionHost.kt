@@ -174,7 +174,9 @@ object RadioSessionHost {
                     null
                 } else {
                     when (cfg) {
-                        is TransportConfig.Wifi -> WifiUdpTransport(AndroidWifiSocketBinder(ctx))
+                        is TransportConfig.Wifi -> WifiUdpTransport(
+                            AndroidWifiSocketBinder(ctx, allowExternal = cfg.allowExternal)
+                        )
                         is TransportConfig.Bluetooth -> BluetoothSppTransport(ctx)
                     }
                 }
@@ -455,14 +457,15 @@ object RadioSessionHost {
         coordinator.setPreferredCivAddress(parsedCiv?.takeIf { it != CivFrame.ADDRESS_IC705 })
         coordinator.setLastTransportKind(TransportKind.WIFI_UDP)
 
-        val wifi = WifiUdpTransport(AndroidWifiSocketBinder(app))
+        val wifi = WifiUdpTransport(AndroidWifiSocketBinder(app, allowExternal = prefs.allowExternal))
         coordinator.connect(
             wifi,
             TransportConfig.Wifi(
                 host = prefs.host,
                 controlPort = prefs.port,
                 user = prefs.user,
-                password = prefs.password
+                password = prefs.password,
+                allowExternal = prefs.allowExternal
             )
         )
     }

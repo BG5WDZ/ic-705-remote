@@ -2,178 +2,184 @@ package com.ic705.transport
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.util.Log
 import java.io.IOException
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
 
-/** 一条网卡直连前缀（地址 + 前缀长度），纯 JVM 可测。 */
-internal data class SubnetPrefix(
-    val address: InetAddress,
-    val prefixLength: Int
-)
-
-/** UDP socket 路由决策结果。 */
-internal enum class RouteDecision {
-    /** 绑定到物理 Wi-Fi 网卡。 */
-    BIND_WIFI,
-
-    /** 跳过 bindSocket，交由 Android 系统路由表（如 VPN tun0）转发。 */
-    USE_SYSTEM_VPN_ROUTE,
-
-    /** 无活跃 VPN 且无可用 Wi-Fi，中止发送避免误走蜂窝网。 */
-    NO_WIFI_AVAILABLE
-}
-
 /**
- * 纯 JVM 子网前缀匹配：仅在地址族一致（同为 IPv4 或同为 IPv6）且前缀长度合法
- * （`1..maxBits`）时按位比对。排除 `/0` 以免异常默认路由把远程流量误判为直连。
- */
-internal fun isInSubnet(target: InetAddress, prefix: SubnetPrefix): Boolean {
-    val targetBytes = target.address
-    val prefixBytes = prefix.address.address
-    if (targetBytes.size != prefixBytes.size) return false
-    val maxBits = targetBytes.size * 8
-    if (prefix.prefixLength !in 1..maxBits) return false
-
-    val fullBytes = prefix.prefixLength / 8
-    val remBits = prefix.prefixLength % 8
-    for (i in 0 until fullBytes) {
-        if (targetBytes[i] != prefixBytes[i]) return false
-    }
-    if (remBits > 0) {
-        val mask = (0xFF shl (8 - remBits)) and 0xFF
-        val targetMasked = (targetBytes[fullBytes].toInt() and 0xFF) and mask
-        val prefixMasked = (prefixBytes[fullBytes].toInt() and 0xFF) and mask
-        if (targetMasked != prefixMasked) return false
-    }
-    return true
-}
-
-/**
- * Wi-Fi 直连子网优先 + VPN 自动放行路由策略：
- * 1. 存在活跃 Wi-Fi 且目标 IP 落在任一直连子网内 → 强制绑定 Wi-Fi（直达局域网/热点电台，不被全局 VPN 拦截）；
- * 2. 否则若存在活跃 VPN（含分流 VPN） → 跳过绑定，交由系统路由表（tun0）转发；
- * 3. 否则（无 VPN） → 维持原策略：有 Wi-Fi 则绑定 Wi-Fi，无 Wi-Fi 则报错中止。
- */
-internal fun decideRoute(
-    hasWifi: Boolean,
-    hasVpn: Boolean,
-    wifiSubnets: List<SubnetPrefix>,
-    targetAddress: InetAddress?
-): RouteDecision {
-    if (hasWifi && targetAddress != null && wifiSubnets.any { isInSubnet(targetAddress, it) }) {
-        return RouteDecision.BIND_WIFI
-    }
-    if (hasVpn) {
-        return RouteDecision.USE_SYSTEM_VPN_ROUTE
-    }
-    return if (hasWifi) RouteDecision.BIND_WIFI else RouteDecision.NO_WIFI_AVAILABLE
-}
-
-internal data class CandidateNetwork(
-    val id: String,
-    val isWifi: Boolean,
-    val isVpn: Boolean,
-    val subnets: List<SubnetPrefix> = emptyList()
-)
-
-internal data class ResolvedRoute(
-    val decision: RouteDecision,
-    val wifiNetworkId: String?
-)
-
-/**
- * 汇总 activeNetwork 与 allNetworks 后执行路由决策（纯 JVM 可测）：
- * - VPN 判定同时覆盖 activeNetwork 与 allNetworks（兼容分流 AllowedIPs 仅出现在 allNetworks 的场景）；
- * - 物理 Wi-Fi 选取排除同时携带 TRANSPORT_VPN 的网络（避免部分 Android 版本将 VPN 网络误当作物理 Wi-Fi）。
- */
-internal fun resolveNetworkRoute(
-    active: CandidateNetwork?,
-    allNetworks: List<CandidateNetwork>,
-    targetAddress: InetAddress?
-): ResolvedRoute {
-    val hasVpn = active?.isVpn == true || allNetworks.any { it.isVpn }
-    val wifiCandidate = if (active != null && active.isWifi && !active.isVpn) {
-        active
-    } else {
-        allNetworks.firstOrNull { it.isWifi && !it.isVpn }
-    }
-    val decision = decideRoute(
-        hasWifi = wifiCandidate != null,
-        hasVpn = hasVpn,
-        wifiSubnets = wifiCandidate?.subnets.orEmpty(),
-        targetAddress = targetAddress
-    )
-    return ResolvedRoute(decision = decision, wifiNetworkId = wifiCandidate?.id)
-}
-
-/**
- * 按「Wi-Fi 直连子网优先 + VPN 自动放行」策略处理 UDP socket 网卡绑定。
+ * Android 网络选择器：移植并强化 ARCH-ICOM 的“局域网直连 + 外网/VPN 自动选路”。
  *
- * 为什么不能一刀切绑定 Wi-Fi：
- * - 在家直连电台或连机内热点（无外网）+ 4G/5G 双通时，需要把 UDP socket 绑到物理 Wi-Fi；
- * - 在外通过 5G + WireGuard 或外部 Wi-Fi + WireGuard 远程回家时，强制绑 Wi-Fi 会直接失败或绕过 tun0。
- *
- * 用 per-socket 绑定而不是 `bindProcessToNetwork`：避免进程级全局副作用。
+ * - 私有地址优先匹配的物理 Wi-Fi，其次 VPN；
+ * - 域名可在活动网络 / VPN / Wi-Fi / 蜂窝网络上下文中分别解析；
+ * - 公网地址默认走系统默认网络，开启 allowExternal 后允许 4G/5G 直连；
+ * - 关闭 allowExternal 时不走蜂窝，但仍允许 Wi-Fi 与 VPN（WireGuard/Tailscale）。
  */
-class AndroidWifiSocketBinder(context: Context) : SocketBinder {
+class AndroidWifiSocketBinder(
+    context: Context,
+    private val allowExternal: Boolean = true
+) : SocketBinder {
 
     private val appContext = context.applicationContext
 
     override fun bind(socket: DatagramSocket) = bind(socket, null)
 
-    // allNetworks 在新 SDK 标了废弃，但替代品 registerNetworkCallback 是异步的，
-    // 没法在“发一个包之前”同步拿到列表。连接电台热点或使用分流 VPN 时，需要同步枚举
-    // 活跃 Wi-Fi 与 TRANSPORT_VPN，不能只看 activeNetwork。
+    override fun resolve(host: String): InetAddress {
+        val cleaned = host.trim().removePrefix("[").removeSuffix("]")
+        if (isIpLiteral(cleaned)) return InetAddress.getByName(cleaned)
+
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        for (network in orderedNetworks(cm)) {
+            val address = resolveOn(network, cleaned)
+            if (address != null) {
+                Log.i(TAG, "DNS $cleaned -> ${address.hostAddress} (${networkLabel(cm, network)})")
+                return address
+            }
+        }
+        return InetAddress.getByName(cleaned)
+    }
+
     @Suppress("DEPRECATION")
     override fun bind(socket: DatagramSocket, targetAddress: InetAddress?) {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val activeNetwork = cm.activeNetwork
+        val networksById = LinkedHashMap<String, Network>()
 
-        val active = cm.activeNetwork
-        val allNetworks = cm.allNetworks
-        val networkById = LinkedHashMap<String, android.net.Network>()
-
-        fun toCandidate(network: android.net.Network): CandidateNetwork {
+        fun snapshot(network: Network): CandidateNetwork {
             val id = network.toString()
-            networkById[id] = network
+            networksById[id] = network
             val caps = cm.getNetworkCapabilities(network)
-            val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            val props = runCatching { cm.getLinkProperties(network) }.getOrNull()
             val isVpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-            val subnets = if (isWifi && !isVpn) {
-                cm.getLinkProperties(network)?.linkAddresses?.mapNotNull { linkAddr ->
-                    linkAddr.address?.let { addr -> SubnetPrefix(addr, linkAddr.prefixLength) }
-                }.orEmpty()
+            val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true && !isVpn
+            val isCellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true && !isVpn
+            val hasInternet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true || isVpn
+            val subnets = if (isWifi) {
+                props?.linkAddresses.orEmpty().mapNotNull { link ->
+                    link.address?.let { SubnetPrefix(it, link.prefixLength) }
+                }
             } else {
                 emptyList()
             }
-            return CandidateNetwork(id = id, isWifi = isWifi, isVpn = isVpn, subnets = subnets)
+            val matches = targetAddress != null && runCatching {
+                props?.routes.orEmpty().any { it.matches(targetAddress) }
+            }.getOrDefault(false)
+            return CandidateNetwork(
+                id = id,
+                isWifi = isWifi,
+                isVpn = isVpn,
+                isCellular = isCellular,
+                isDefault = network == activeNetwork,
+                subnets = subnets,
+                routeMatches = matches,
+                hasInternet = hasInternet
+            )
         }
 
-        val activeCandidate = active?.let(::toCandidate)
-        val allCandidates = allNetworks.map(::toCandidate)
-        val resolved = resolveNetworkRoute(activeCandidate, allCandidates, targetAddress)
-        val wifiNetwork = resolved.wifiNetworkId?.let { networkById[it] }
+        val active = activeNetwork?.let(::snapshot)
+        val all: List<CandidateNetwork> = try {
+            allNetworksCompat(cm).map(::snapshot)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val resolved = resolveNetworkRoute(
+            active = active,
+            allNetworks = all,
+            targetAddress = targetAddress,
+            allowExternal = allowExternal
+        )
 
-        when (resolved.decision) {
-            RouteDecision.USE_SYSTEM_VPN_ROUTE -> {
-                Log.i(TAG, "检测到活跃 VPN 且目标不在当前 Wi-Fi 直连子网，交由系统路由表转发（hasWifi=${wifiNetwork != null}）")
+        if (resolved.decision == RouteDecision.NO_ROUTE) {
+            throw IOException(resolved.reason.ifBlank { "当前没有可用网络，无法连接电台" })
+        }
+
+        val chosen = resolved.networkId?.let(networksById::get)
+        val needsBind = resolved.decision == RouteDecision.BIND_WIFI ||
+            resolved.decision == RouteDecision.BIND_VPN ||
+            resolved.decision == RouteDecision.BIND_CELLULAR
+
+        if (needsBind && chosen != null && chosen != activeNetwork) {
+            try {
+                chosen.bindSocket(socket)
+            } catch (e: IOException) {
+                throw IOException("绑定${networkPathLabel(resolved.path)}失败：${e.message}", e)
+            } catch (e: SecurityException) {
+                throw IOException("绑定${networkPathLabel(resolved.path)}被拒绝：${e.message}", e)
             }
-            RouteDecision.NO_WIFI_AVAILABLE -> {
-                throw IOException("当前没有可用的 Wi-Fi 网络，已中止发送（不会退回蜂窝网络）")
+        }
+
+        val label = if (needsBind) networkPathLabel(resolved.path) else networkLabel(cm, chosen ?: activeNetwork)
+        Log.i(
+            TAG,
+            "外网路由：${resolved.reason}；path=$label target=${targetAddress?.hostAddress ?: "<解析中>"} " +
+                "allowExternal=$allowExternal bind=${needsBind && chosen != activeNetwork}"
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun orderedNetworks(cm: ConnectivityManager): List<Network> {
+        val active = cm.activeNetwork
+        val all: List<Network> = try {
+            allNetworksCompat(cm)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        return (listOfNotNull(active) + all).distinct().sortedBy { network ->
+            val caps = cm.getNetworkCapabilities(network)
+            when {
+                network == active -> 0
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true -> 1
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> 2
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> 3
+                else -> 4
             }
-            RouteDecision.BIND_WIFI -> {
-                val targetNetwork = wifiNetwork
-                    ?: throw IOException("当前没有可用的 Wi-Fi 网络，已中止发送（不会退回蜂窝网络）")
-                try {
-                    targetNetwork.bindSocket(socket)
-                } catch (e: IOException) {
-                    throw IOException("绑定 Wi-Fi 网卡失败：${e.message}", e)
-                } catch (e: SecurityException) {
-                    throw IOException("绑定 Wi-Fi 网卡被拒绝：${e.message}", e)
-                }
-            }
+        }
+    }
+
+    private fun resolveOn(network: Network, host: String): InetAddress? = runCatching {
+        val addresses = network.getAllByName(host).toList()
+        addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull()
+    }.getOrNull()
+
+    /** compileSdk 34 exposes Set<Network>; newer SDK stubs expose Network[]; runtime may return either. */
+    @Suppress("DEPRECATION")
+    private fun allNetworksCompat(cm: ConnectivityManager): List<Network> {
+        val raw: Any? = cm.allNetworks
+        return when (raw) {
+            is Array<*> -> raw.filterIsInstance<Network>()
+            is Iterable<*> -> raw.filterIsInstance<Network>()
+            else -> emptyList()
+        }
+    }
+
+    private fun networkLabel(cm: ConnectivityManager, network: Network?): String {
+        if (network == null) return "无网络"
+        val caps = cm.getNetworkCapabilities(network) ?: return "默认网络"
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "4G/5G"
+            network == cm.activeNetwork -> "系统默认"
+            else -> "其他网络"
+        }
+    }
+
+    private fun networkPathLabel(path: NetworkPath): String = when (path) {
+        NetworkPath.LAN_WIFI -> "Wi-Fi"
+        NetworkPath.VPN -> "VPN"
+        NetworkPath.CELLULAR -> "4G/5G"
+        NetworkPath.DEFAULT -> "系统默认网络"
+        NetworkPath.NONE -> "未选择"
+    }
+
+    private fun isIpLiteral(value: String): Boolean {
+        if (value.contains(':')) return true
+        val parts = value.split('.')
+        return parts.size == 4 && parts.all { part ->
+            part.isNotEmpty() && part.all(Char::isDigit) && part.toIntOrNull() in 0..255
         }
     }
 

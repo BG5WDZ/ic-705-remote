@@ -1,5 +1,18 @@
 # 更新日志（CHANGELOG）
 
+## [0.5.0] - 2026-12-25
+
+### 新增与优化
+- **外网连接增强**：移植并强化 ARCH-ICOM 的多网络选路策略，Android 端按目标地址在局域网 Wi-Fi、VPN、4G/5G 与系统默认网络之间选择，并支持在候选网络上下文分别解析域名；新增“允许外网连接”设置，关闭后仍保留 Wi-Fi/VPN 但不走私蜂窝公网。
+- **macOS 原生版 1.0.0**：新增 Compose Desktop 应用，重新排版为侧边栏 + 连接驾驶舱、控制台、频谱瀑布、系统设置四页；支持真实 RS-BA1 握手、CI-V 控制、475 点频谱/历史瀑布、12 kHz 接收音频、麦克风上行、按住 PTT、掉线/取消释放与可调客户端 TOT。
+- **共享传输层**：抽取 `shared/transport-core` 纯 JVM 模块，Android 与 macOS 共用 Icom UDP 传输、重传/保活与路由策略；模拟 IC-705 的握手、心跳、PTT、音频回环及 macOS 控制器集成测试全部通过。
+- **构建链现代化**：Android 更新到 AGP 9.4.1 / Kotlin 2.4.20 / Gradle 9.8.0 / compileSdk 37，两个项目都内置 Gradle Wrapper。
+
+### 问题修复
+- 修复公网目标在仅蜂窝网络下被旧策略误拦截的问题；修复默认 Wi-Fi 无互联网时未优先选择已验证蜂窝网络的问题。
+- 修复 Android compileSdk 37 下 `ConnectivityManager.allNetworks` 返回数组时的类型兼容问题。
+- 修复 Android 新工具链对 `MediaProjection` 可空返回值的显式检查。
+
 ## [0.4.2] - 2026-12-24
 
 ### 新增与优化

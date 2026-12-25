@@ -519,6 +519,25 @@
                     </LinearLayout>
 
                     <CheckBox
+                        android:id="@+id/checkAllowExternal"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:checked="true"
+                        android:text="允许外网连接（4G/5G / 公网 / VPN）"
+                        android:textColor="@color/ic705_text_primary"
+                        android:textSize="@dimen/ic705_body_text_size" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:lineSpacingExtra="2dp"
+                        android:text="自动优先局域网与 VPN；开启后可经 4G/5G、公网域名或公网 IP 连接。Icom UDP 不加密，公网使用强烈建议 WireGuard / Tailscale。"
+                        android:textColor="@color/ic705_text_secondary"
+                        android:textSize="@dimen/ic705_caption_text_size" />
+
+                    <CheckBox
                         android:id="@+id/checkAutoReconnect"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
