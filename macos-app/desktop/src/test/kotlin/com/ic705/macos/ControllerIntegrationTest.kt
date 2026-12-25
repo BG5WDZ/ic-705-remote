@@ -17,7 +17,7 @@ class ControllerIntegrationTest {
         val port = System.getProperty("mock.port")?.toIntOrNull()
         assumeTrue("Set -Dmock.port=<UDP control port> to run the mock integration test", port != null)
         val host = System.getProperty("mock.host") ?: "127.0.0.1"
-        val controller = Ic705Controller()
+        val controller = Ic705Controller(sessionRecovery = null)
         try {
             controller.connect(
                 ConnectionSettings(

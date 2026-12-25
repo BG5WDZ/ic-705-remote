@@ -290,6 +290,36 @@ object UdpProtocol {
         return p
     }
 
+    /** 电台 0x40 Token 回复；response=0 表示确认/续订成功，0xFFFFFFFF 表示要求立即建立传输。 */
+    data class TokenResponse(
+        val senderId: Long,
+        val localToken: Int,
+        val rigToken: Long,
+        val requestReply: Int,
+        val requestType: Int,
+        val response: Long
+    ) {
+        val isSuccess: Boolean
+            get() = requestReply == 0x02 && response == 0L &&
+                (requestType == TOKEN_CONFIRM || requestType == TOKEN_RENEWAL)
+
+        val requestsTransport: Boolean
+            get() = requestReply == 0x02 && response == 0xFFFFFFFFL &&
+                (requestType == TOKEN_CONFIRM || requestType == TOKEN_RENEWAL)
+    }
+
+    fun parseTokenResponse(packet: ByteArray): TokenResponse? {
+        if (!isWellFormed(packet) || packet.size < TOKEN_SIZE) return null
+        return TokenResponse(
+            senderId = readLe32(packet, 8),
+            localToken = readBe16(packet, 26),
+            rigToken = readBe32(packet, 28),
+            requestReply = packet[20].toInt() and 0xFF,
+            requestType = packet[21].toInt() and 0xFF,
+            response = readBe32(packet, 0x30)
+        )
+    }
+
     // ---------- ConnInfo ----------
 
     data class ConnInfo(
@@ -302,7 +332,8 @@ object UdpProtocol {
         val rigName: String,
         val user: String,
         val civPort: Int,
-        val audioPort: Int
+        val audioPort: Int,
+        val transportId: ByteArray? = null
     )
 
     fun connInfo(info: ConnInfo): ByteArray {
@@ -333,6 +364,10 @@ object UdpProtocol {
         writeBe32(p, 0x80, info.audioPort.toLong())
         writeBe32(p, 0x84, TX_BUFFER_SIZE.toLong())
         p[0x88] = 0x01
+        info.transportId?.let {
+            require(it.size >= 16) { "transportId must contain at least 16 bytes" }
+            it.copyInto(p, destinationOffset = 0x20, startIndex = 0, endIndex = 16)
+        }
         return p
     }
 
@@ -347,7 +382,12 @@ object UdpProtocol {
         return p
     }
 
-    data class ConnInfoReply(val busy: Int, val rigName: String)
+    data class ConnInfoReply(
+        val busy: Int,
+        val rigName: String,
+        val transportId: ByteArray = ByteArray(16),
+        val macAddress: ByteArray = ByteArray(6)
+    )
 
     fun parseConnInfo(packet: ByteArray): ConnInfoReply? {
         if (!isWellFormed(packet) || packet.size < CONNINFO_SIZE) return null
@@ -355,7 +395,9 @@ object UdpProtocol {
         val end = name.indexOf(0).let { if (it < 0) name.size else it }
         return ConnInfoReply(
             busy = packet[0x60].toInt() and 0xFF,
-            rigName = String(name, 0, end, Charsets.US_ASCII)
+            rigName = String(name, 0, end, Charsets.US_ASCII),
+            transportId = packet.copyOfRange(0x20, 0x30),
+            macAddress = packet.copyOfRange(0x2A, 0x30)
         )
     }
 

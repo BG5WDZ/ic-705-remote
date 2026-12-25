@@ -189,7 +189,8 @@ class MockIc705:
             if ptype2 == 0x05:
                 self.rig_token = random.randint(1, 0xFFFF_FFFF)
             self.send_control(wire.token(0x02, self.local_id, self.remote_id, 1,
-                                         self.local_token, self.rig_token))
+                                         self.local_token, self.rig_token,
+                                         request_reply=0x02, response=0))
             return
 
         if len(data) == wire.CONNINFO:

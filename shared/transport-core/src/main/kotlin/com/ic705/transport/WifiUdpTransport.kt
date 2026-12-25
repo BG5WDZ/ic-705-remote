@@ -55,6 +55,7 @@ import kotlin.random.Random
  */
 class WifiUdpTransport(
     private val binder: SocketBinder,
+    private val sessionRecovery: IcomSessionRecovery? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) : RadioTransport, AudioTransport, PttCommandChannel {
@@ -149,6 +150,8 @@ class WifiUdpTransport(
     @Volatile
     private var rigAddress: InetAddress? = null
     private val audioSendLock = Any()
+    @Volatile
+    private var transportReplyId: ByteArray? = null
 
     private val controlTxHistory = LinkedHashMap<Int, ByteArray>(64)
     private val civTxHistory = LinkedHashMap<Int, ByteArray>(64)
@@ -339,7 +342,22 @@ class WifiUdpTransport(
         civTrackedSeq = 1
         audioTxSeq = 1
         civOpened = false
+        transportReplyId = null
         rigAddress = binder.resolve(cfg.host)
+        val targetAddr = rigAddress
+            ?: return fail("无法解析电台地址 ${cfg.host}")
+        val releasedPrevious = runCatching {
+            sessionRecovery?.releasePrevious(
+                targetHost = cfg.host,
+                controlPort = cfg.controlPort,
+                targetAddress = targetAddr,
+                binder = binder,
+                nowMs = clock()
+            ) == true
+        }.getOrDefault(false)
+        if (releasedPrevious) {
+            log(TransportLog.Level.INFO, "⓪ 已向电台重发上次异常会话的 Token 删除、DISCONNECT 与 CI-V close")
+        }
         synchronized(historyLock) {
             controlTxHistory.clear()
             civTxHistory.clear()
@@ -347,7 +365,6 @@ class WifiUdpTransport(
         }
 
         // 预先创建三个 socket，便于在 ConnInfo(0x90) 里上报真实的本地 CI-V / 音频端口。
-        val targetAddr = rigAddress
         val controlSock = newSocket(targetAddr)
         controlSocket = controlSock
         val civSock = newSocket(targetAddr)
@@ -389,6 +406,7 @@ class WifiUdpTransport(
             if (ptype == UdpProtocol.TYPE_NULL && packet.size >= 0xA8 && UdpProtocol.isWellFormed(packet)) {
                 val parsedAddr = UdpProtocol.civAddress(packet)
                 radioCivAddress = parsedAddr
+                if (packet.size >= 82) transportReplyId = packet.copyOfRange(66, 82)
                 log(TransportLog.Level.INFO, "能力包 CI-V 地址：0x%02X".format(parsedAddr))
             }
             if (captureControl) controlQueue.trySend(packet)
@@ -452,60 +470,95 @@ class WifiUdpTransport(
             controlSock, cfg.host, cfg.controlPort,
             trackControl(UdpProtocol.token(UdpProtocol.TOKEN_CONFIRM, localId, remoteId, innerSeq++, localToken, rigToken))
         )
-        sendRaw(
-            controlSock, cfg.host, cfg.controlPort,
-            trackControl(UdpProtocol.token(UdpProtocol.TOKEN_RENEWAL, localId, remoteId, innerSeq++, localToken, rigToken))
-        )
-        log(TransportLog.Level.INFO, "⑤ Token 确认与续期已发送")
+        log(TransportLog.Level.INFO, "⑤ Token 确认已发送，等待确认并探测 ConnInfo（每 1.2 秒，最多 5 次）")
+        saveRecoveryCheckpoint(cfg, controlSock)
 
-        // 真机 IC-705 会在收到 TOKEN_CONFIRM 后主动推 0x90 ConnInfo；
-        // mock 则等待客户端先发 0x90。先短等 600ms 兼容两条路径且只发一次 0x90。
-        val baseConnInfo = UdpProtocol.ConnInfo(
+        fun baseConnInfo() = UdpProtocol.ConnInfo(
             localId = localId,
             remoteId = remoteId,
             innerSeq = innerSeq,
             localToken = localToken,
             rigToken = rigToken,
             mac = CLIENT_MAC,
-            rigName = "",
+            rigName = rigName,
             user = cfg.user,
             civPort = civSock.localPort,
-            audioPort = audioSock.localPort
+            audioPort = audioSock.localPort,
+            transportId = transportReplyId
         )
-        val unsolicitedConn = awaitFrom(controlQueue, 600) { it.size == UdpProtocol.CONNINFO_SIZE }
-        val rigConnReply = if (unsolicitedConn != null) {
-            unsolicitedConn
-        } else {
-            sendRaw(
-                controlSock, cfg.host, cfg.controlPort,
-                trackControl(UdpProtocol.connInfo(baseConnInfo.copy(innerSeq = innerSeq++)))
-            )
-            awaitFrom(controlQueue, 3_000) { it.size == UdpProtocol.CONNINFO_SIZE }
-                ?: return fail("没有收到 ConnInfo 回包")
-        }
 
-        val parsed = UdpProtocol.parseConnInfo(rigConnReply)
-        rigName = parsed?.rigName.orEmpty()
-        if ((parsed?.busy ?: 1) != 0) {
-            // 意外掉线后 IC-705 可能尚未释放旧会话：视为可重试瞬态占线，避免误入致命 FAILED 永久停止重连
-            return fail("电台忙（busy=${parsed?.busy}），旧会话可能尚未释放，将按退避重试")
-        }
-        if (unsolicitedConn != null) {
-            // 真机路径：原样带回电台包的字节 32..63（GUID/MAC）并上报本地端口。
+        fun sendConnectionProbe() {
             sendRaw(
                 controlSock, cfg.host, cfg.controlPort,
-                trackControl(
-                    UdpProtocol.connInfoReply(
-                        rigConnReply,
-                        baseConnInfo.copy(innerSeq = innerSeq++, rigName = rigName)
-                    )
-                )
+                trackControl(UdpProtocol.connInfo(baseConnInfo().copy(innerSeq = innerSeq++)))
             )
         }
 
-        val statusReply = awaitFrom(controlQueue, 5_000) { it.size == UdpProtocol.STATUS_SIZE }
-            ?: return fail("没有收到状态包（端口协商失败）")
-        val status = UdpProtocol.parseStatus(statusReply) ?: return fail("状态包格式非法")
+        var statusReply: ByteArray? = null
+        var probes = 0
+        var tokenConfirmed = false
+        var connInfoReplies = 0
+        val started = clock()
+        var nextProbeAt = started + CONNECTION_PROBE_INTERVAL_MS
+        val deadline = started + CONNECTION_PROBE_DEADLINE_MS
+
+        while (statusReply == null && clock() < deadline) {
+            val now = clock()
+            if (now >= nextProbeAt && probes < MAX_CONNECTION_PROBES) {
+                sendConnectionProbe()
+                probes++
+                nextProbeAt = now + CONNECTION_PROBE_INTERVAL_MS
+            }
+            val packet = withTimeoutOrNull((nextProbeAt - clock()).coerceIn(20L, 350L)) {
+                controlQueue.receive()
+            } ?: continue
+
+            when (packet.size) {
+                UdpProtocol.TOKEN_SIZE -> {
+                    val tokenReply = UdpProtocol.parseTokenResponse(packet) ?: continue
+                    when {
+                        tokenReply.isSuccess -> {
+                            tokenConfirmed = true
+                            log(TransportLog.Level.INFO, "⑤ Token 已确认")
+                        }
+                        tokenReply.requestsTransport -> {
+                            remoteId = tokenReply.senderId
+                            localToken = tokenReply.localToken
+                            rigToken = tokenReply.rigToken
+                            saveRecoveryCheckpoint(cfg, controlSock)
+                            nextProbeAt = clock()
+                            log(TransportLog.Level.INFO, "⑤ 电台 Token 回复要求立即建立传输连接")
+                        }
+                    }
+                }
+                UdpProtocol.CONNINFO_SIZE -> {
+                    val parsed = UdpProtocol.parseConnInfo(packet) ?: continue
+                    if (parsed.rigName.isNotBlank()) rigName = parsed.rigName
+                    // 真机先发 busy=0，收到客户端 0x90 后再发 busy=1；busy=1 仅表示正在处理，不能当失败。
+                    if (parsed.busy == 0) {
+                        sendRaw(
+                            controlSock, cfg.host, cfg.controlPort,
+                            trackControl(
+                                UdpProtocol.connInfoReply(
+                                    packet,
+                                    baseConnInfo().copy(innerSeq = innerSeq++, rigName = rigName)
+                                )
+                            )
+                        )
+                        connInfoReplies++
+                        log(TransportLog.Level.INFO, "⑤ 已回复电台 ConnInfo（第 $connInfoReplies 次）")
+                    }
+                }
+                UdpProtocol.STATUS_SIZE -> statusReply = packet
+            }
+        }
+
+        val confirmedStatusReply = statusReply
+            ?: return fail("8.5 秒内没有收到状态包（已探测 $probes 次，ConnInfo 回复 $connInfoReplies 次）")
+        if (!tokenConfirmed) {
+            log(TransportLog.Level.WARN, "未单独收到 Token 成功回执，但状态包已到达，将继续端口协商")
+        }
+        val status = UdpProtocol.parseStatus(confirmedStatusReply) ?: return fail("状态包格式非法")
         if (status.error != 0L) {
             fail("状态包报告错误 ${status.error}")
             throw FatalHandshakeException("电台状态包报告错误 ${status.error}")
@@ -611,6 +664,7 @@ class WifiUdpTransport(
 
         captureControl = false
         lastPingReplyAtMs = clock()
+        saveRecoveryCheckpoint(cfg, controlSock)
         return true
     }
 
@@ -659,7 +713,50 @@ class WifiUdpTransport(
                         )
                     )
                 )
+                controlSocket?.let { saveRecoveryCheckpoint(cfg, it) }
             }
+        }
+    }
+
+    /** 保存当前单会话所需的最小检查点；异常退出后下次连接会先释放它。 */
+    private fun saveRecoveryCheckpoint(cfg: TransportConfig.Wifi, controlSock: DatagramSocket) {
+        val recovery = sessionRecovery ?: return
+        if (localId == 0L || remoteId == 0L) return
+        val civ = if (civRemoteId != 0L && rigCivPort > 0 && civSocket != null) {
+            IcomStreamCheckpoint(
+                localId = civLocalId.toInt(),
+                remoteId = civRemoteId.toInt(),
+                localPort = civSocket?.localPort ?: 0,
+                remotePort = rigCivPort,
+                trackedSeq = civTrackedSeq,
+                innerSeq = civSeq
+            )
+        } else null
+        val audio = if (audioRemoteId != 0L && rigAudioPort > 0 && audioSocket != null) {
+            IcomStreamCheckpoint(
+                localId = audioLocalId.toInt(),
+                remoteId = audioRemoteId.toInt(),
+                localPort = audioSocket?.localPort ?: 0,
+                remotePort = rigAudioPort,
+                trackedSeq = audioTxSeq,
+                innerSeq = 0
+            )
+        } else null
+        runCatching {
+            recovery.record(
+                targetHost = cfg.host,
+                endpoint = rigAddress?.hostAddress,
+                controlPort = cfg.controlPort,
+                localId = localId,
+                remoteId = remoteId,
+                localPort = controlSock.localPort,
+                localToken = localToken,
+                rigToken = rigToken,
+                nextTrackedSeq = controlTrackedSeq,
+                nextInnerSeq = innerSeq,
+                civ = civ,
+                audio = audio
+            )
         }
     }
 
@@ -954,6 +1051,9 @@ class WifiUdpTransport(
         const val PING_INTERVAL_MS = 500L
         const val HEARTBEAT_TIMEOUT_MS = 3_500L
         const val TOKEN_RENEWAL_INTERVAL_MS = 60_000L
+        const val CONNECTION_PROBE_INTERVAL_MS = 1_200L
+        const val MAX_CONNECTION_PROBES = 5
+        const val CONNECTION_PROBE_DEADLINE_MS = 8_500L
         const val MAX_TX_HISTORY = 256
         const val MAX_AUDIO_HISTORY = 128
         const val MAX_PENDING_PINGS = 16

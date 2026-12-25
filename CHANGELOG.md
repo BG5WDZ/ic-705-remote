@@ -1,5 +1,16 @@
 # 更新日志（CHANGELOG）
 
+## [0.6.1] - 2026-12-25
+
+### 问题修复
+- **登录状态机对齐 ARCH-ICOM**：Token 确认后只启动 60 秒续订时钟，不再紧贴确认包立即发送续订；解析 `0x40` Token 回复（成功与 `0xFFFFFFFF` 立即建链），并按 1.2 秒间隔最多探测 5 次 `0x90` ConnInfo。
+- **修复 ConnInfo busy 误判**：`busy=0` 时回显电台连接参数，`busy=1` 视为正常过渡状态并继续等待 `0x50` 状态包。
+- **持久化 `IcomSessionRecovery`**：Android 使用独立 SharedPreferences，macOS 使用 Application Support 属性文件保存控制、CI‑V、音频会话检查点；新连接前重发 Token 删除、Control/Audio DISCONNECT 和 CI‑V close，清理异常退出遗留的单会话。
+- 记录并回填 `0xA8` 能力包中的 transport ID；恢复流程使用已保存的本地端口与序号，避免 UDP 清理包丢失后电台长期占线。
+
+### 版本
+- Android `0.5.1` · macOS `1.1.1`
+
 ## [0.6.0] - 2026-12-25
 
 ### 新增

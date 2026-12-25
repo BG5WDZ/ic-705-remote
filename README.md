@@ -2,11 +2,11 @@
 
 面向 **Icom IC-705** 便携短波/UV 电台的 Android 与 macOS 远程控制客户端。两条产品线共享同一套 Icom RS-BA1 UDP 协议、CI-V 编解码、外网选路与 12 kHz 双向语音传输；Android 端保留 Wi-Fi UDP + 蓝牙 SPP，macOS 端采用重新排版的桌面驾驶舱界面。
 
-## 直接下载安装（v0.6.0）
+## 直接下载安装（v0.6.1）
 
-- **通用 Android 手机版**：[IC705_remote-generic-v0.5.0.apk](releases/IC705_remote-generic-v0.5.0.apk)（`com.ic705.app.generic` · `0.5.0-generic` · Android 7.1+）
-- **执法记录仪专用版（DSJ-HECH1A1）**：[IC705_remote-bodycam-v0.5.0.apk](releases/IC705_remote-bodycam-v0.5.0.apk)（`com.ic705.app.bodycam` · `0.5.0-bodycam` · Android 7.1+）
-- **macOS Apple Silicon 版**：[IC705-Remote-macOS-arm64-v1.1.0.dmg](releases/IC705-Remote-macOS-arm64-v1.1.0.dmg)（macOS 13+ / Apple Silicon · 原生 Compose Desktop）
+- **通用 Android 手机版**：[IC705_remote-generic-v0.5.1.apk](releases/IC705_remote-generic-v0.5.1.apk)（`com.ic705.app.generic` · `0.5.1-generic` · Android 7.1+）
+- **执法记录仪专用版（DSJ-HECH1A1）**：[IC705_remote-bodycam-v0.5.1.apk](releases/IC705_remote-bodycam-v0.5.1.apk)（`com.ic705.app.bodycam` · `0.5.1-bodycam` · Android 7.1+）
+- **macOS Apple Silicon 版**：[IC705-Remote-macOS-arm64-v1.1.1.dmg](releases/IC705-Remote-macOS-arm64-v1.1.1.dmg)（macOS 13+ / Apple Silicon · 原生 Compose Desktop）
 
 > Release 安装包为未公证的开发构建。首次打开 macOS App 如被 Gatekeeper 拦截，请在“系统设置 → 隐私与安全性”中允许本次打开，或自行从源码构建。Android 包使用 Android Debug 签名，适合测试与侧载。
 
@@ -21,6 +21,10 @@
   - 移植并强化 ARCH-ICOM 的按目标地址选路思路：私有目标优先匹配局域网 Wi-Fi，其次 VPN；公网目标优先系统默认网络，其次 VPN、蜂窝与 Wi-Fi。
   - Android 可在 VPN、Wi-Fi、4G/5G 网络上下文中分别解析域名，并按候选网络逐个 `bindSocket`；macOS 复用同一套判定说明并交由系统路由表。
   - 新增“允许外网连接”开关：开启后允许 4G/5G/公网/DDNS；关闭后仍保留 Wi-Fi 与 WireGuard/Tailscale 等 VPN，但阻止公网流量私走蜂窝。
+- **ARCH‑ICOM 对齐的登录与会话恢复（Android + macOS）**
+  - Token 确认后不立即续订，60 秒后才开始续期；解析电台 `0x40` Token 回复并按 1.2 秒间隔探测 ConnInfo，最多 5 次。
+  - 正确忽略 ConnInfo `busy=1` 的过渡状态并回复 `busy=0` 的连接参数，不再把电台正常处理中误判为失败。
+  - 持久化保存控制/CI‑V/音频会话检查点；App 崩溃或强杀后，下一次连接前自动重发 Token 删除、Control/Audio DISCONNECT 与 CI‑V close，释放 IC‑705 的单远程会话。
 - **电台操控、仪表与扫描**
   - 实时频率、模式、滤波、中继差频与哑音（CTCSS / DTCS）、功率、静噪、RF/AF、NR/NB/前放/衰减。
   - 实时频谱瀑布、多用表（S 表/功率/SWR/ALC/COMP/Vd/Id）、自动 SWR 扫频。

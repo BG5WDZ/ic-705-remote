@@ -39,7 +39,13 @@ class MockRadioIntegrationTest {
         assumeTrue("没有指定 -Dmock.port=<控制端口>，跳过对 mock 的集成测试", port != null)
 
         runBlocking {
-            val transport = WifiUdpTransport(NoopSocketBinder)
+            var saved = ""
+            val storage = object : SessionRecoveryStorage {
+                override fun read(): String? = saved
+                override fun write(value: String) { saved = value }
+            }
+            val recovery = IcomSessionRecovery(storage)
+            val transport = WifiUdpTransport(NoopSocketBinder, recovery)
             val logs = mutableListOf<String>()
             val frames = mutableListOf<String>()
             val collector = launch { transport.logs.collect { logs += "[${it.level}] ${it.message}" } }
@@ -55,6 +61,9 @@ class MockRadioIntegrationTest {
                 )
                 assertTrue("握手失败，日志：\n" + logs.joinToString("\n"), connected)
                 assertEquals(LinkState.READY, transport.state.value)
+                val checkpoint = recovery.load().single()
+                assertNotNull("完整就绪后应持久化 CI-V 检查点", checkpoint.civ)
+                assertNotNull("完整就绪后应持久化音频检查点", checkpoint.audio)
 
                 val link = CivLink({ frame -> transport.send(frame) }, transport.incoming)
                 val reply = withTimeout(5_000) { link.request(CivCommands.readFrequency(), timeoutMs = 2_000) }

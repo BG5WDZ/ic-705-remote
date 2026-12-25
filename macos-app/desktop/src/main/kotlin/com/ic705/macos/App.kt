@@ -184,7 +184,7 @@ private fun Sidebar(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text("GPL-3.0 · 1.1.0 · 外网增强版", color = MacPalette.Dim, fontSize = 8.sp, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text("GPL-3.0 · 1.1.1 · 外网增强版", color = MacPalette.Dim, fontSize = 8.sp, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 

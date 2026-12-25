@@ -129,6 +129,29 @@ class UdpProtocolTest {
     }
 
     @Test
+    fun `token response distinguishes success and transport request`() {
+        val p = ByteArray(UdpProtocol.TOKEN_SIZE)
+        UdpProtocol.writeLe32(p, 0, UdpProtocol.TOKEN_SIZE.toLong())
+        UdpProtocol.writeLe32(p, 8, 0x11223344L)
+        p[20] = 0x02
+        p[21] = 0x02
+        UdpProtocol.writeBe16(p, 26, 0x5678)
+        UdpProtocol.writeBe32(p, 28, 0x99AABBCCL)
+
+        val ok = UdpProtocol.parseTokenResponse(p)!!
+        assertEquals(0x11223344L, ok.senderId)
+        assertEquals(0x5678, ok.localToken)
+        assertEquals(0x99AABBCCL, ok.rigToken)
+        assertEquals(true, ok.isSuccess)
+        assertEquals(false, ok.requestsTransport)
+
+        UdpProtocol.writeBe32(p, 0x30, 0xFFFFFFFFL)
+        val open = UdpProtocol.parseTokenResponse(p)!!
+        assertEquals(false, open.isSuccess)
+        assertEquals(true, open.requestsTransport)
+    }
+
+    @Test
     fun `civ wrap and parse round trip`() {
         val civ = byteArrayOf(0xFE.toByte(), 0xFE.toByte(), 0xA4.toByte(), 0xE0.toByte(), 0x03, 0xFD.toByte())
         val p = UdpProtocol.wrapCiv(civ, localId = 0x11, remoteId = 0x22, civSeq = 0x0102)

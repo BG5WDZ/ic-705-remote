@@ -169,14 +169,16 @@ def login_response(local_id: int, remote_id: int, error: int, rig_token: int) ->
 
 
 def token(ptype: int, local_id: int, remote_id: int, inner_seq: int,
-          local_token: int, rig_token: int) -> bytes:
+          local_token: int, rig_token: int, request_reply: int = 0x01,
+          response: int = 0) -> bytes:
     p = header(TOKEN, 0, 0, local_id, remote_id)
     struct.pack_into(">H", p, 18, TOKEN - 0x10)
-    p[20] = 0x01
+    p[20] = request_reply
     p[21] = ptype
     struct.pack_into(">H", p, 22, inner_seq)
     struct.pack_into(">H", p, 26, local_token)
     struct.pack_into(">I", p, 28, rig_token)
+    struct.pack_into(">I", p, 0x30, response)
     return bytes(p)
 
 

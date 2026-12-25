@@ -25,7 +25,9 @@ import com.ic705.protocol.transport.LinkState
 import com.ic705.protocol.transport.TransportConfig
 import com.ic705.protocol.transport.TransportKind
 import com.ic705.transport.AndroidWifiSocketBinder
+import com.ic705.transport.AndroidSessionRecoveryStorage
 import com.ic705.transport.BluetoothSppTransport
+import com.ic705.transport.IcomSessionRecovery
 import com.ic705.transport.WifiUdpTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -174,9 +176,7 @@ object RadioSessionHost {
                     null
                 } else {
                     when (cfg) {
-                        is TransportConfig.Wifi -> WifiUdpTransport(
-                            AndroidWifiSocketBinder(ctx, allowExternal = cfg.allowExternal)
-                        )
+                        is TransportConfig.Wifi -> createWifiTransport(ctx, cfg.allowExternal)
                         is TransportConfig.Bluetooth -> BluetoothSppTransport(ctx)
                     }
                 }
@@ -457,7 +457,7 @@ object RadioSessionHost {
         coordinator.setPreferredCivAddress(parsedCiv?.takeIf { it != CivFrame.ADDRESS_IC705 })
         coordinator.setLastTransportKind(TransportKind.WIFI_UDP)
 
-        val wifi = WifiUdpTransport(AndroidWifiSocketBinder(app, allowExternal = prefs.allowExternal))
+        val wifi = createWifiTransport(app, prefs.allowExternal)
         coordinator.connect(
             wifi,
             TransportConfig.Wifi(
@@ -628,4 +628,10 @@ object RadioSessionHost {
         app.stopService(Intent(app, LinkKeepAliveService::class.java))
         LinkKeepAliveService.clearError()
     }
+
+    private fun createWifiTransport(context: Context, allowExternal: Boolean): WifiUdpTransport =
+        WifiUdpTransport(
+            binder = AndroidWifiSocketBinder(context, allowExternal = allowExternal),
+            sessionRecovery = IcomSessionRecovery(AndroidSessionRecoveryStorage(context))
+        )
 }

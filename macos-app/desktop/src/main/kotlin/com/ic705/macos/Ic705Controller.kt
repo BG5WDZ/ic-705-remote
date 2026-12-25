@@ -13,6 +13,7 @@ import com.ic705.protocol.scope.ScopeSweep
 import com.ic705.protocol.transport.LinkState
 import com.ic705.protocol.transport.TransportConfig
 import com.ic705.transport.NoopSocketBinder
+import com.ic705.transport.IcomSessionRecovery
 import com.ic705.transport.WifiUdpTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +55,9 @@ data class RadioState(
     val fatalError: String? = null
 )
 
-class Ic705Controller {
+class Ic705Controller(
+    private val sessionRecovery: IcomSessionRecovery? = IcomSessionRecovery(MacSessionRecoveryStorage())
+) {
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val audio = AudioEngine()
@@ -93,7 +96,7 @@ class Ic705Controller {
         transport?.let { old -> ioScope.launch { runCatching { old.disconnect() } } }
         scopeAssembler.reset()
 
-        val next = WifiUdpTransport(NoopSocketBinder)
+        val next = WifiUdpTransport(NoopSocketBinder, sessionRecovery)
         transport = next
         bindTransport(next)
         // 轮询必须独立于 connect() 的首次 20 秒超时。真实电台释放旧会话后可能稍晚才 READY，
