@@ -61,6 +61,13 @@ class ControllerIntegrationTest {
             assertTrue(controller.state.txActive)
             controller.setPtt(false)
             assertFalse(controller.state.txActive)
+
+            controller.powerOff()
+            withTimeout(5_000) {
+                while (controller.state.poweringOff || controller.state.linkState != LinkState.DISCONNECTED) delay(100)
+            }
+            assertEquals(LinkState.DISCONNECTED, controller.state.linkState)
+            assertTrue("软关机完成后应明确提示并释放会话", controller.state.status.contains("软关机"))
         } finally {
             controller.close()
         }

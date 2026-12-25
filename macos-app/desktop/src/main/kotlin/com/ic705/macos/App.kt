@@ -18,12 +18,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -69,7 +72,13 @@ fun App(controller: Ic705Controller, store: AppSettingsStore) {
         Sidebar(screen, onSelect = { screen = it }, state = state, settings = settings)
 
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            TopBar(screen = screen, state = state, settings = settings, onDisconnect = controller::disconnect)
+            TopBar(
+                screen = screen,
+                state = state,
+                settings = settings,
+                onDisconnect = controller::disconnect,
+                onPowerOff = controller::powerOff
+            )
             Box(
                 Modifier
                     .weight(1f)
@@ -175,7 +184,7 @@ private fun Sidebar(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text("GPL-3.0 · 1.0.1 · 外网增强版", color = MacPalette.Dim, fontSize = 8.sp, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text("GPL-3.0 · 1.1.0 · 外网增强版", color = MacPalette.Dim, fontSize = 8.sp, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
@@ -184,8 +193,10 @@ private fun TopBar(
     screen: MacScreen,
     state: RadioState,
     settings: ConnectionSettings,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    onPowerOff: () -> Unit
 ) {
+    var powerOffAsk by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().height(66.dp).background(MacPalette.Background2.copy(alpha = 0.88f))
             .border(width = 0.5.dp, color = MacPalette.Line.copy(alpha = 0.5f)).padding(horizontal = 24.dp),
@@ -203,9 +214,50 @@ private fun TopBar(
         Pill(if (settings.allowExternal) "WAN / VPN ALLOWED" else "LAN / VPN ONLY", if (settings.allowExternal) MacPalette.Accent else MacPalette.Amber, filled = true)
         Spacer(Modifier.width(8.dp))
         Pill(settings.host.ifBlank { "no target" }, MacPalette.Muted)
+        if (state.poweringOff) {
+            Spacer(Modifier.width(8.dp))
+            Pill("RADIO POWERING OFF", MacPalette.Red, filled = true)
+        }
+        if (state.linkState == LinkState.READY && !state.poweringOff) {
+            Spacer(Modifier.width(8.dp))
+            GhostButton(
+                "软关机",
+                { powerOffAsk = true },
+                color = MacPalette.Red,
+                icon = Icons.Filled.PowerSettingsNew
+            )
+        }
         if (state.linkState != LinkState.DISCONNECTED) {
             Spacer(Modifier.width(9.dp))
             GhostButton("断开", onDisconnect, color = MacPalette.Red)
         }
+    }
+    if (powerOffAsk) {
+        AlertDialog(
+            onDismissRequest = { powerOffAsk = false },
+            title = { Text("电台软关机", color = MacPalette.Text, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "确定要让当前 IC-705 软关机吗？客户端会先停止发射与音频，连续发送 CI-V 0x18 00 关机指令，再断开并释放远程会话。下次使用前需要重新打开电台电源。",
+                    color = MacPalette.Text2,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    powerOffAsk = false
+                    onPowerOff()
+                }) {
+                    Text("关机", color = MacPalette.Red, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { powerOffAsk = false }) {
+                    Text("取消", color = MacPalette.Muted)
+                }
+            },
+            containerColor = MacPalette.PanelRaised
+        )
     }
 }

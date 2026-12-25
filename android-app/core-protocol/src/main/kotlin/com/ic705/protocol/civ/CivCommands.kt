@@ -176,6 +176,10 @@ object CivCommands {
     fun setPtt(on: Boolean, to: Int = CivFrame.ADDRESS_IC705): CivFrame =
         frame(0x1C, 0x00, byteArrayOf(if (on) 0x01 else 0x00), to = to)
 
+    /** 0x18 + 值：00 = 电台软关机，01 = 经 LAN 远程软开机；线上为 `18 00/01` 两字节。 */
+    fun setPowerState(on: Boolean, to: Int = CivFrame.ADDRESS_IC705): CivFrame =
+        frame(0x18, data = byteArrayOf(if (on) 0x01 else 0x00), to = to)
+
     /** 0x1C 0x03：只读查询实际发射频率（5 字节小端 BCD，1 Hz 分辨率）。 */
     fun readTxFrequency(to: Int = CivFrame.ADDRESS_IC705): CivFrame =
         frame(0x1C, 0x03, to = to)

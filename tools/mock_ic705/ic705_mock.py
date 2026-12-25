@@ -53,6 +53,7 @@ class RadioState:
     memory_channel: int = 1
     vfo_a: bool = True
     transmitting: bool = False
+    powered: bool = True
     scope_on: bool = False
     scope_data_out: bool = False
     scope_mode: int = 0x00
@@ -251,6 +252,16 @@ class MockIc705:
         if cmd == 0x05:
             st.frequency = wire.bcd_freq_decode(data)
             self.send_civ(wire.civ_frame(0xFB, to_=ctrl, from_=radio))
+            return
+        if cmd == 0x18:
+            # 线格式是 FE FE A4 E0 18 <00|01> FD；解析器把 0x18 后的值归到 sub。
+            value = sub if sub is not None else (data[0] if data else None)
+            if value in (0x00, 0x01):
+                st.powered = value == 0x01
+                self.log(f"POWER={'ON' if st.powered else 'SOFT_OFF'}")
+                self.send_civ(wire.civ_frame(0xFB, to_=ctrl, from_=radio))
+            else:
+                self.send_civ(wire.civ_frame(0xFA, to_=ctrl, from_=radio))
             return
         if cmd == 0x04:
             self.send_civ(wire.civ_frame(0x04, bytes([st.mode]), to_=ctrl, from_=radio))

@@ -44,6 +44,7 @@ data class RadioState(
     val functions: Map<Int, Boolean> = emptyMap(),
     val scope: ScopeSweep? = null,
     val settingsLoaded: Boolean = false,
+    val poweringOff: Boolean = false,
     val txActive: Boolean = false,
     val totRemaining: Int = 0,
     val logs: List<String> = emptyList(),
@@ -70,6 +71,7 @@ class Ic705Controller {
     private var pollJob: Job? = null
     private var syncJob: Job? = null
     private var totJob: Job? = null
+    private var powerOffJob: Job? = null
     private var currentSettings = ConnectionSettings()
 
     val isReady: Boolean get() = state.linkState == LinkState.READY
@@ -83,6 +85,7 @@ class Ic705Controller {
         }
         currentSettings = value
         connectJob?.cancel()
+        powerOffJob?.cancel()
         pollJob?.cancel()
         syncJob?.cancel()
         totJob?.cancel()
@@ -155,13 +158,72 @@ class Ic705Controller {
         pollJob?.cancel()
         syncJob?.cancel()
         connectJob?.cancel()
-        state = state.copy(linkState = LinkState.DISCONNECTED, status = "正在断开并释放电台会话…", txActive = false, totRemaining = 0)
+        powerOffJob?.cancel()
+        state = state.copy(linkState = LinkState.DISCONNECTED, status = "正在断开并释放电台会话…", txActive = false, poweringOff = false, totRemaining = 0)
         if (active != null) {
             uiScope.launch {
                 if (wasTx) runCatching { active.send(CivCommands.setPtt(false)) }
                 runCatching { active.disconnect() }
+                audio.stopRx()
                 if (transport === active) transport = null
                 state = state.copy(linkState = LinkState.DISCONNECTED, status = "已断开")
+            }
+        }
+    }
+
+    /**
+     * 仅由“电台软关机”确认框调用，和普通断开 / 退出应用严格分离。
+     * 对齐 ARCH-ICOM：先停 PTT 与音频，再发送两轮共 6 帧 CI-V 0x18 00，
+     * 最后发送 UDP DISCONNECT 释放会话，避免会话结束又被自动重连拉起。
+     */
+    fun powerOff() {
+        val active = transport ?: return
+        if (state.linkState != LinkState.READY || state.poweringOff) return
+        val wasTx = state.txActive
+        totJob?.cancel()
+        audio.stopTx()
+        pollJob?.cancel()
+        pollJob = null
+        syncJob?.cancel()
+        syncJob = null
+        state = state.copy(
+            txActive = false,
+            totRemaining = 0,
+            poweringOff = true,
+            status = "正在发送电台软关机指令…"
+        )
+        powerOffJob?.cancel()
+        powerOffJob = uiScope.launch {
+            var sentAll = false
+            try {
+                if (wasTx) runCatching { active.send(CivCommands.setPtt(false)) }
+                repeat(2) {
+                    repeat(3) {
+                        runCatching { active.send(CivCommands.setPowerState(false)) }
+                        delay(70)
+                    }
+                    delay(120)
+                }
+                delay(250)
+                sentAll = true
+                runCatching { active.disconnect() }
+            } finally {
+                audio.stopRx()
+                if (transport === active) {
+                    transport = null
+                    state = if (sentAll) {
+                        RadioState(
+                            linkState = LinkState.DISCONNECTED,
+                            endpoint = state.endpoint,
+                            status = "电台已软关机，远程会话已释放；下次使用前需重新打开电台电源",
+                            logs = state.logs,
+                            rxAudioEnabled = currentSettings.rxAudio,
+                            rxAudioWarning = state.rxAudioWarning
+                        )
+                    } else {
+                        state.copy(poweringOff = false, status = "软关机已取消")
+                    }
+                }
             }
         }
     }
@@ -264,6 +326,10 @@ class Ic705Controller {
                 uiScope.launch {
                     if (transport !== next) return@launch
                     if (link != LinkState.READY && state.txActive) stopPtt("链路中断，自动停止发射")
+                    if (state.poweringOff) {
+                        state = state.copy(linkState = link)
+                        return@launch
+                    }
                     state = state.copy(
                         linkState = link,
                         status = when (link) {
@@ -450,6 +516,7 @@ class Ic705Controller {
         pollJob?.cancel()
         syncJob?.cancel()
         totJob?.cancel()
+        powerOffJob?.cancel()
         ioScope.cancel()
         uiScope.cancel()
     }

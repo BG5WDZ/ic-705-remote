@@ -45,6 +45,18 @@ class CivCommandsTest {
     }
 
     @Test
+    fun `radio soft power frames`() {
+        assertContentEquals(
+            listOf(0xFE, 0xFE, 0xA4, 0xE0, 0x18, 0x00, 0xFD),
+            bytes(CivCommands.setPowerState(false))
+        )
+        assertContentEquals(
+            listOf(0xFE, 0xFE, 0xA4, 0xE0, 0x18, 0x01, 0xFD),
+            bytes(CivCommands.setPowerState(true))
+        )
+    }
+
+    @Test
     fun `filter width frame`() {
         assertContentEquals(
             listOf(0xFE, 0xFE, 0xA4, 0xE0, 0x1A, 0x03, 0x40, 0xFD),
