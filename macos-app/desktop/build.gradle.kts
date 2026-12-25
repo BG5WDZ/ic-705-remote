@@ -29,7 +29,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.AppImage)
             packageName = "IC705 Remote"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.1"
             description = "IC-705 LAN and external-network remote control for macOS"
             copyright = "GPL-3.0-or-later · based on BBRSZY/ic-705-remote"
             macOS {

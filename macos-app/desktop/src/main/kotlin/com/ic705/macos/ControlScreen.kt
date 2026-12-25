@@ -84,7 +84,20 @@ fun ControlScreen(controller: Ic705Controller) {
                 Spacer(Modifier.height(5.dp))
                 Text("大频率视窗、仪表、电平与按住发射集中在单屏；所有控制均经真实 CI-V 指令。", color = MacPalette.Muted, fontSize = 12.sp)
             }
-            Pill(if (ready) "LINK READY" else if (state.linkState == LinkState.RECONNECTING) "RECONNECTING" else "OFFLINE", if (ready) MacPalette.Green else MacPalette.Amber, filled = true)
+            if (ready) {
+                GhostButton("刷新电台", controller::refreshRadioState, active = state.settingsLoaded)
+                Spacer(Modifier.width(8.dp))
+            }
+            Pill(
+                when {
+                    !ready && state.linkState == LinkState.RECONNECTING -> "RECONNECTING"
+                    !ready -> "OFFLINE"
+                    state.settingsLoaded -> "STATE LOADED"
+                    else -> "LOADING STATE"
+                },
+                if (ready && state.settingsLoaded) MacPalette.Green else MacPalette.Amber,
+                filled = true
+            )
             Spacer(Modifier.width(9.dp))
             Pill(state.endpoint.ifBlank { "未选择电台" }, MacPalette.Muted)
         }

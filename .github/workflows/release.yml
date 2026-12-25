@@ -57,8 +57,8 @@ jobs:
       - name: Collect macOS artifact
         run: |
           mkdir -p dist
-          cp "macos-app/desktop/build/compose/binaries/main/dmg/IC705 Remote-1.0.0.dmg" \
-            "dist/IC705-Remote-macOS-arm64-v1.0.0.dmg"
+          cp "macos-app/desktop/build/compose/binaries/main/dmg/IC705 Remote-1.0.1.dmg" \
+            "dist/IC705-Remote-macOS-arm64-v1.0.1.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: macos-dmg
@@ -81,4 +81,4 @@ jobs:
           ls -lh dist
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "IC705 remote $GITHUB_REF_NAME" \
-            --notes-file RELEASE_NOTES-v0.5.0.md
+            --notes-file RELEASE_NOTES-v0.5.1.md

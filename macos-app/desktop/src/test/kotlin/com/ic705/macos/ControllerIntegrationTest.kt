@@ -43,6 +43,16 @@ class ControllerIntegrationTest {
                 while (controller.state.scope == null) delay(150)
             }
             assertTrue("mock 应返回 475 点 Scope 扫频", controller.state.scope!!.pointCount == 475)
+            withTimeout(6_000) {
+                while (!controller.state.settingsLoaded) delay(100)
+            }
+            assertTrue("READY 后应完成电台现有模式、电平与功能状态同步", controller.state.settingsLoaded)
+
+            controller.refreshRadioState()
+            withTimeout(6_000) {
+                while (!controller.state.settingsLoaded) delay(100)
+            }
+            assertEquals(14_074_000L, controller.state.frequencyHz)
 
             controller.setPtt(true)
             withTimeout(3_000) {

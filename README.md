@@ -2,11 +2,11 @@
 
 面向 **Icom IC-705** 便携短波/UV 电台的 Android 与 macOS 远程控制客户端。两条产品线共享同一套 Icom RS-BA1 UDP 协议、CI-V 编解码、外网选路与 12 kHz 双向语音传输；Android 端保留 Wi-Fi UDP + 蓝牙 SPP，macOS 端采用重新排版的桌面驾驶舱界面。
 
-## 直接下载安装（v0.5.0）
+## 直接下载安装（v0.5.1）
 
 - **通用 Android 手机版**：[IC705_remote-generic-v0.5.0.apk](releases/IC705_remote-generic-v0.5.0.apk)（`com.ic705.app.generic` · `0.5.0-generic` · Android 7.1+）
 - **执法记录仪专用版（DSJ-HECH1A1）**：[IC705_remote-bodycam-v0.5.0.apk](releases/IC705_remote-bodycam-v0.5.0.apk)（`com.ic705.app.bodycam` · `0.5.0-bodycam` · Android 7.1+）
-- **macOS Apple Silicon 版**：[IC705-Remote-macOS-arm64-v1.0.0.dmg](releases/IC705-Remote-macOS-arm64-v1.0.0.dmg)（macOS 13+ / Apple Silicon · 原生 Compose Desktop）
+- **macOS Apple Silicon 版**：[IC705-Remote-macOS-arm64-v1.0.1.dmg](releases/IC705-Remote-macOS-arm64-v1.0.1.dmg)（macOS 13+ / Apple Silicon · 原生 Compose Desktop）
 
 > Release 安装包为未公证的开发构建。首次打开 macOS App 如被 Gatekeeper 拦截，请在“系统设置 → 隐私与安全性”中允许本次打开，或自行从源码构建。Android 包使用 Android Debug 签名，适合测试与侧载。
 

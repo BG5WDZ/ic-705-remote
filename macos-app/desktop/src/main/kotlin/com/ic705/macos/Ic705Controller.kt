@@ -43,6 +43,7 @@ data class RadioState(
     val meters: Map<Int, Int> = emptyMap(),
     val functions: Map<Int, Boolean> = emptyMap(),
     val scope: ScopeSweep? = null,
+    val settingsLoaded: Boolean = false,
     val txActive: Boolean = false,
     val totRemaining: Int = 0,
     val logs: List<String> = emptyList(),
@@ -67,6 +68,7 @@ class Ic705Controller {
     private var transport: WifiUdpTransport? = null
     private var connectJob: Job? = null
     private var pollJob: Job? = null
+    private var syncJob: Job? = null
     private var totJob: Job? = null
     private var currentSettings = ConnectionSettings()
 
@@ -82,6 +84,7 @@ class Ic705Controller {
         currentSettings = value
         connectJob?.cancel()
         pollJob?.cancel()
+        syncJob?.cancel()
         totJob?.cancel()
         audio.stopTx()
         transport?.let { old -> ioScope.launch { runCatching { old.disconnect() } } }
@@ -90,6 +93,9 @@ class Ic705Controller {
         val next = WifiUdpTransport(NoopSocketBinder)
         transport = next
         bindTransport(next)
+        // 轮询必须独立于 connect() 的首次 20 秒超时。真实电台释放旧会话后可能稍晚才 READY，
+        // 状态流到 READY 时仍要自动载入频率、模式、滤波器、电平、功能键与 Scope。
+        startPolling(next)
         state = RadioState(
             linkState = LinkState.DISCOVERING,
             endpoint = "${value.host}:${value.port}",
@@ -121,13 +127,22 @@ class Ic705Controller {
                     status = "链路就绪 · ${if (value.allowExternal) "局域网 / VPN / 外网自动路由" else "仅 Wi-Fi / VPN"}",
                     fatalError = null
                 )
-                startPolling(next)
             } else {
-                state = state.copy(
-                    linkState = LinkState.FAILED,
-                    status = "连接失败，请检查地址、端口、用户名和路由",
-                    fatalError = "无法建立 IC-705 会话"
-                )
+                val liveState = next.state.value
+                state = if (liveState == LinkState.FAILED) {
+                    state.copy(
+                        linkState = LinkState.FAILED,
+                        status = "认证被拒绝，请检查用户名和密码",
+                        fatalError = "无法建立 IC-705 会话"
+                    )
+                } else {
+                    // WifiUdpTransport 在 20 秒超时后仍会后台退避重试；这里不能锁死在 FAILED。
+                    state.copy(
+                        linkState = liveState,
+                        status = "首次握手超时，后台继续重试；就绪后会自动载入电台状态与频谱",
+                        fatalError = null
+                    )
+                }
             }
         }
     }
@@ -138,6 +153,7 @@ class Ic705Controller {
         audio.stopTx()
         totJob?.cancel()
         pollJob?.cancel()
+        syncJob?.cancel()
         connectJob?.cancel()
         state = state.copy(linkState = LinkState.DISCONNECTED, status = "正在断开并释放电台会话…", txActive = false, totRemaining = 0)
         if (active != null) {
@@ -301,38 +317,125 @@ class Ic705Controller {
     private fun startPolling(active: WifiUdpTransport) {
         pollJob?.cancel()
         pollJob = uiScope.launch {
+            var previousLink: LinkState? = null
             var tick = 0
             while (isActive && transport === active) {
-                if (active.state.value == LinkState.READY) {
-                    active.send(CivCommands.readFrequency())
-                    active.send(CivCommands.readMeter(CivCommands.METER_S_METER))
-                    if (tick % 2 == 0) {
-                        active.send(CivCommands.readLevel(CivCommands.LEVEL_AF))
-                        active.send(CivCommands.readLevel(CivCommands.LEVEL_RF))
-                        active.send(CivCommands.readLevel(CivCommands.LEVEL_SQL))
-                        active.send(CivCommands.readLevel(CivCommands.LEVEL_RF_POWER))
-                        active.send(CivCommands.readMode())
+                val link = active.state.value
+                if (link == LinkState.READY) {
+                    if (previousLink != LinkState.READY) {
+                        state = state.copy(
+                            linkState = LinkState.READY,
+                            status = "链路就绪，正在载入电台现有设置…",
+                            fatalError = null,
+                            settingsLoaded = false
+                        )
+                        syncJob?.cancel()
+                        syncJob = uiScope.launch { syncRadioState(active) }
                     }
-                    if (tick % 5 == 0) {
-                        listOf(
+                    active.send(CivCommands.readFrequency())
+                    val meterOrder = listOf(
+                        CivCommands.METER_S_METER,
+                        CivCommands.METER_POWER,
+                        CivCommands.METER_SWR,
+                        CivCommands.METER_ALC
+                    )
+                    active.send(CivCommands.readMeter(meterOrder[tick % meterOrder.size]))
+                    if (tick % 2 == 0) {
+                        val levelOrder = listOf(
+                            CivCommands.LEVEL_AF,
+                            CivCommands.LEVEL_RF,
+                            CivCommands.LEVEL_SQL,
+                            CivCommands.LEVEL_RF_POWER
+                        )
+                        active.send(CivCommands.readLevel(levelOrder[(tick / 2) % levelOrder.size]))
+                    }
+                    if (tick % 3 == 0) {
+                        val functionOrder = listOf(
                             CivCommands.FUNC_PREAMP,
                             CivCommands.FUNC_NB,
                             CivCommands.FUNC_NR,
                             CivCommands.FUNC_ANF,
                             CivCommands.FUNC_COMP,
-                            CivCommands.FUNC_VOX
-                        ).forEach { active.send(CivCommands.readFunction(it)) }
+                            CivCommands.FUNC_VOX,
+                            CivCommands.FUNC_MONITOR,
+                            CivCommands.FUNC_DIAL_LOCK
+                        )
+                        active.send(CivCommands.readFunction(functionOrder[(tick / 3) % functionOrder.size]))
                     }
-                    if (tick == 1) {
-                        active.send(CivCommands.setScopeOn(true))
-                        active.send(CivCommands.setScopeDataOutput(true))
-                        active.send(CivCommands.setScopeSpan(200_000L))
+                    if (tick % 6 == 0) {
+                        active.send(CivCommands.readVfoMode())
                     }
                 }
+                previousLink = link
                 tick++
                 delay(500)
             }
         }
+    }
+
+    /**
+     * READY 后顺序读取电台现状，命令之间留出间隔，避免真实机瞬时丢包。
+     * 只读现有频率、模式、滤波器、电平与功能状态；绝不会用 27 15 SPAN 覆盖电台当前扫宽。
+     * Scope 先仅开启 CI-V 数据输出；若电台本机 Scope 原本关闭、650ms 内无扫频数据，才自动打开 Scope。
+     */
+    private suspend fun syncRadioState(active: WifiUdpTransport) {
+        val queries = buildList {
+            add(CivCommands.readFrequency())
+            add(CivCommands.readVfoMode())
+            add(CivCommands.readMeter(CivCommands.METER_S_METER))
+            add(CivCommands.readMeter(CivCommands.METER_POWER))
+            add(CivCommands.readMeter(CivCommands.METER_SWR))
+            add(CivCommands.readMeter(CivCommands.METER_ALC))
+            add(CivCommands.readLevel(CivCommands.LEVEL_AF))
+            add(CivCommands.readLevel(CivCommands.LEVEL_RF))
+            add(CivCommands.readLevel(CivCommands.LEVEL_SQL))
+            add(CivCommands.readLevel(CivCommands.LEVEL_RF_POWER))
+            listOf(
+                CivCommands.FUNC_PREAMP,
+                CivCommands.FUNC_NB,
+                CivCommands.FUNC_NR,
+                CivCommands.FUNC_ANF,
+                CivCommands.FUNC_COMP,
+                CivCommands.FUNC_VOX,
+                CivCommands.FUNC_MONITOR,
+                CivCommands.FUNC_DIAL_LOCK
+            ).forEach { add(CivCommands.readFunction(it)) }
+        }
+        for (query in queries) {
+            if (transport !== active || active.state.value != LinkState.READY) return
+            active.send(query)
+            delay(55)
+        }
+        if (transport !== active || active.state.value != LinkState.READY) return
+        active.send(CivCommands.setScopeDataOutput(true))
+        delay(650)
+        // 不覆盖电台现有 Scope 模式、中心频率或 SPAN。只有等待后完全没有扫频回帧时，
+        // 才把本机 Scope 打开（并重新确认数据输出），用于首次连接且电台屏幕频谱关闭的情况。
+        if (state.scope == null && transport === active && active.state.value == LinkState.READY) {
+            active.send(CivCommands.setScopeOn(true))
+            delay(90)
+            if (transport !== active || active.state.value != LinkState.READY) return
+            active.send(CivCommands.setScopeDataOutput(true))
+            delay(550)
+        }
+        if (transport !== active || active.state.value != LinkState.READY) return
+        state = state.copy(
+            settingsLoaded = true,
+            status = if (state.scope == null) {
+                "电台设置已载入；等待 Scope 数据，请确认电台本机频谱已开启"
+            } else {
+                "电台设置与实时频谱已载入"
+            }
+        )
+    }
+
+    /** 控制台 / 频谱页的手动“刷新电台”动作。 */
+    fun refreshRadioState() {
+        val active = transport ?: return
+        if (active.state.value != LinkState.READY) return
+        syncJob?.cancel()
+        state = state.copy(settingsLoaded = false, status = "正在重新读取电台设置…")
+        syncJob = uiScope.launch { syncRadioState(active) }
     }
 
     private fun send(frame: CivFrame) {
@@ -345,6 +448,7 @@ class Ic705Controller {
         runBlocking { runCatching { transport?.disconnect() } }
         connectJob?.cancel()
         pollJob?.cancel()
+        syncJob?.cancel()
         totJob?.cancel()
         ioScope.cancel()
         uiScope.cancel()

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ic705.protocol.transport.LinkState
 
 @Composable
 fun SpectrumScreen(controller: Ic705Controller) {
@@ -52,6 +54,10 @@ fun SpectrumScreen(controller: Ic705Controller) {
                 Text("频谱与瀑布", color = MacPalette.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(5.dp))
                 Text("CI-V 0x27 0x00 扫频重组，实时绘制 475 点频谱与历史瀑布。", color = MacPalette.Muted, fontSize = 12.sp)
+            }
+            if (controller.state.linkState == LinkState.READY) {
+                GhostButton("刷新电台", controller::refreshRadioState)
+                Spacer(Modifier.width(8.dp))
             }
             Pill("SCOPE ${if (sweep != null) "LIVE" else "IDLE"}", if (sweep != null) MacPalette.Green else MacPalette.Muted, filled = true)
             Spacer(Modifier.padding(horizontal = 4.dp))
